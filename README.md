@@ -116,6 +116,32 @@ device — this environment has no Android SDK and no network access to pull Gra
 so only manual code review was possible. Please build in Android Studio and exercise at least the
 first two test cases against a real or local test server before trusting this in practice.
 
+## Round 2: real-device 403s (S3 listing + OneDrive)
+
+After building and running on-device, every S3-backed mod failed `ListObjectsV2` with a plain
+nginx `403 Forbidden` page (not a MinIO/S3 XML error), and a direct OneDrive link also came back
+`403`. Two fixes, both in request construction, no protocol/behavior redesign:
+
+1. **SigV4 query encoding bug** (`MinioListObjectsClient.urlEncode`, in `MinioListObjects.kt`): the
+   helper was un-escaping `%2F` back to a literal `/` before using it in the query string. AWS
+   SigV4 requires `/` to stay percent-encoded (`%2F`) inside a query *value* (unlike a URI *path*,
+   where `/` is a separator) — and every `prefix` here always ends in `/`, so **every** listing
+   request was signed incorrectly, 100% of the time, regardless of which bucket. Fixed by no
+   longer un-escaping it.
+2. **User-Agent.** OkHttp's default UA (`okhttp/4.x`) gets blocked by some hosts before the
+   request even reaches the real backend — consistent with the plain nginx error page (a block at
+   the reverse-proxy layer, not a MinIO-generated error) and with OneDrive's own bot filtering.
+   Added a standard desktop-browser `User-Agent` via an OkHttp interceptor on `DownloadManager`'s
+   shared client (covers both the per-file downloads and the S3 listing calls; harmless to the
+   SigV4 signature, since `User-Agent` isn't one of the signed headers).
+
+If S3 listing still 403s after these two fixes, that points at something this app can't work
+around alone: an operator-side IP allowlist, a WAF rule beyond UA, or the reverse proxy genuinely
+blocking bucket-root requests outright. Worth confirming directly from a phone browser (which this
+sandbox can't do — it has no route to `gen.insave.ovh`): open
+`https://gen.insave.ovh/<bucket>?list-type=2&prefix=<folder>/` with no auth at all — if *that*
+also 403s with the same plain nginx page, the block is unconditional and not about our signature.
+
 ## Known gaps / next steps
 
 - Downloads run on the ViewModel's coroutine scope, so they stop if the app is killed in the

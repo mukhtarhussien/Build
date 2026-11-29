@@ -53,6 +53,25 @@ class DownloadManager(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        // A number of hosts these downloads actually hit in practice (OneDrive, and some
+        // self-hosted MinIO instances fronted by nginx with anti-scraping rules) reject
+        // requests whose User-Agent isn't a recognizable browser -- OkHttp's default
+        // ("okhttp/4.x") gets blocked outright, often with a plain 403 that never even reaches
+        // the real backend (a generic nginx error page rather than a MinIO/S3 XML error, for
+        // instance, is a strong sign the block happened at the proxy, not the application).
+        // This has nothing to do with request *signing* (User-Agent isn't part of the SigV4
+        // signed headers, so adding it doesn't invalidate the S3 listing signature) -- it's
+        // purely about not looking like a bot to the server.
+        .addInterceptor { chain ->
+            val withUa = chain.request().newBuilder()
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+                )
+                .build()
+            chain.proceed(withUa)
+        }
         .build(),
     private val minio: MinioListObjectsClient = MinioListObjectsClient(client),
 ) {

@@ -123,8 +123,19 @@ class MinioListObjectsClient(
         return nodes.item(0).textContent
     }
 
+    /**
+     * AWS SigV4 canonicalization requires every character outside the unreserved set
+     * (A-Z a-z 0-9 - _ . ~) to stay percent-encoded in a query *value*, including '/'. This is
+     * different from encoding a URI *path* segment, where '/' is a separator and is kept literal
+     * -- a distinction a previous version of this function got backwards (it un-escaped `%2F`
+     * back to a literal '/' before using the result in the query string), which meant the
+     * client's canonical request didn't match what any spec-compliant S3/MinIO server recomputes
+     * for verification -- i.e. every `prefix` here always has a trailing '/', so every listing
+     * call always failed with a bad signature. Keep '/' percent-encoded as %2F; only collapse the
+     * '+'-for-space quirk that `URLEncoder` applies (RFC 3986 wants %20, not '+').
+     */
     private fun urlEncode(s: String): String =
-        URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%2F", "/")
+        URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun amzDateNow(): String {
         val fmt = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US)
